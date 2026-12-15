@@ -215,3 +215,108 @@ TEST_CASE("Schedule validity") {
         CHECK(occurrences == 1);
     }
 }
+
+// Validate membership, unchanged fields, uniqueness and chronological order.
+static void checkSelection(const std::vector<Course>& input,
+    const std::vector<Course>& result) {
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const auto& c = result[i];
+        std::size_t matches = 0;
+        for (const auto& original : input) {
+            if (c.id == original.id) {
+                ++matches;
+                CHECK(c.start == original.start);
+                CHECK(c.finish == original.finish);
+                CHECK(c.enrollments == original.enrollments);
+            }
+        }
+        CHECK(matches == 1);
+        for (std::size_t j = 0; j < i; ++j) {
+            CHECK(c.id != result[j].id);
+            CHECK(result[j].finish <= c.start);
+        }
+    }
+}
+
+static void checkAll(const std::vector<Course>& input) {
+    auto sorted = input;
+    mergeSort(sorted);
+    REQUIRE(sorted.size() == input.size());
+    for (std::size_t i = 0; i < sorted.size(); ++i) {
+        std::size_t matches = 0;
+        for (const auto& c : input)
+            if (c.id == sorted[i].id && c.start == sorted[i].start &&
+                c.finish == sorted[i].finish && c.enrollments == sorted[i].enrollments)
+                ++matches;
+        CHECK(matches == 1);
+        for (std::size_t j = 0; j < i; ++j) CHECK(sorted[j].id != sorted[i].id);
+        if (i) {
+            const auto& a = sorted[i-1]; const auto& b = sorted[i];
+            CHECK((a.finish < b.finish || (a.finish == b.finish &&
+                (a.start < b.start || (a.start == b.start && a.id < b.id)))));
+        }
+    }
+    auto count = selectCourses(sorted);
+    auto dp = selectCoursesDP(sorted);
+    auto rooms = allocateClassrooms(input);
+    checkSelection(input, count);
+    checkSelection(input, dp);
+    long long total = 0;
+    for (const auto& c : dp) total += c.enrollments;
+    for (const auto& room : rooms) {
+        CHECK_FALSE(room.empty());
+        checkSelection(input, room);
+    }
+    for (const auto& c : input) {
+        std::size_t occurrences = 0;
+        for (const auto& room : rooms)
+            for (const auto& assigned : room) if (assigned.id == c.id) ++occurrences;
+        CHECK(occurrences == 1);
+    }
+    if (input.size() <= 5) {
+        CHECK(count.size() == optimalCountExhaustive(input));
+        CHECK(rooms.size() == minClassroomsExhaustive(input));
+        CHECK(total == optimalEnrollmentsExhaustive(input));
+    }
+}
+
+TEST_CASE("Nonadjacent compatible predecessor regression") {
+    std::vector<Course> input{{"A",540,600,30},{"B",550,630,20},{"C",600,660,40}};
+    checkAll(input);
+    mergeSort(input);
+    auto result = selectCoursesDP(input);
+    REQUIRE(result.size() == 2);
+    CHECK(result[0].id == "A");
+    CHECK(result[1].id == "C");
+    CHECK(result[0].enrollments + result[1].enrollments == 70);
+}
+
+TEST_CASE("Independent legality and exhaustive checks across fixtures") {
+    const std::vector<std::vector<Course>> fixtures{
+        {}, {{"A",540,600,10}},
+        {{"A",540,600,4},{"B",600,660,4},{"C",540,660,11}},
+        {{"A",100,200,5},{"B",200,300,10},{"C",300,400,15}},
+        {{"A",100,300,5},{"B",150,350,20},{"C",200,400,10}},
+        {{"B",100,200,5},{"A",100,200,5},{"C",200,300,2}},
+        {{"C",300,400,10},{"A",100,200,5},{"B",200,300,8}},
+        {{"A",100,250,10},{"B",150,200,8},{"C",200,300,12},{"D",250,350,20},{"E",350,400,5}},
+        {{"A",100,200,10},{"B",150,250,20},{"C",200,300,15},{"D",250,350,25},{"E",300,400,30},{"F",350,450,12}},
+        {{"A",100,200,5},{"B",100,150,7},{"C",120,200,9}},
+        {{"A",100,200,5},{"B",110,150,7},{"C",200,300,9}},
+        {{"A",100,200,5},{"B",110,200,7},{"C",200,300,9}}
+    };
+    for (const auto& input : fixtures) checkAll(input);
+}
+
+TEST_CASE("Room reuse chooses earliest finish then lowest room number") {
+    std::vector<Course> input{{"A",100,200,5},{"B",110,150,7},{"C",200,300,9}};
+    auto rooms = allocateClassrooms(input);
+    REQUIRE(rooms.size() == 2);
+    REQUIRE(rooms[1].size() == 2);
+    CHECK(rooms[1][1].id == "C");
+    input[1].finish = 200;
+    rooms = allocateClassrooms(input);
+    REQUIRE(rooms.size() == 2);
+    REQUIRE(rooms[0].size() == 2);
+    CHECK(rooms[0][1].id == "C");
+}
